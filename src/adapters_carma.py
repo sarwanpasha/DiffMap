@@ -16,7 +16,7 @@ R_CODE = r"""
 suppressMessages({library(CARMA); library(data.table)})
 a <- commandArgs(TRUE)
 z <- scan(a[1], quiet = TRUE); ld <- as.matrix(fread(a[2], header = FALSE))
-res <- CARMA(z.list = list(z), ld.list = list(ld), lambda.list = list(1 / sqrt(length(z))),
+res <- CARMA(z.list = list(z), ld.list = list(ld), lambda.list = list(if (length(a) >= 5) as.numeric(a[5]) else 1 / sqrt(length(z))),
              outlier.switch = TRUE, effect.size.prior = "Spike-slab", printing.log = FALSE,
              output.labels = tempdir())
 pip <- res[[1]]$PIPs
@@ -28,7 +28,7 @@ close(con)
 """
 
 
-def run_carma(z, R, n=None):
+def run_carma(z, R, n=None, lam=None):
     td = tempfile.mkdtemp(prefix="diffmap_carma_")
     try:
         script = os.path.join(td, "carma.R")
@@ -36,7 +36,7 @@ def run_carma(z, R, n=None):
         zf, lf, pf, cf = (os.path.join(td, x) for x in ("z.txt", "ld.txt", "pip.txt", "cs.txt"))
         np.savetxt(zf, np.asarray(z, float))
         np.savetxt(lf, np.asarray(R, float), fmt="%.6g")
-        cmd = shlex.split(os.environ.get("DIFFMAP_RSCRIPT", "Rscript")) + [script, zf, lf, pf, cf]
+        cmd = shlex.split(os.environ.get("DIFFMAP_RSCRIPT", "Rscript")) + [script, zf, lf, pf, cf] + ([str(lam)] if lam is not None else [])
         subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=3600, cwd=td)
         pip = np.loadtxt(pf).reshape(-1)
         cs = [[int(x) - 1 for x in line.split(",") if x.strip()] for line in open(cf) if line.strip()]

@@ -98,9 +98,9 @@ def run_classical(method, z, R, n, d, ref):
     if method in ("susieinf", "finemapinf"):
         from adapters_inf import run_inf
         return run_inf(method, z, R, n, ARGS.inf_src)
-    if method == "carma":
+    if method in ("carma", "carma1"):                # carma1: CARMA with its default lambda = 1
         from adapters_carma import run_carma
-        return run_carma(z, R, n)
+        return run_carma(z, R, n, lam=1.0 if method == "carma1" else None)
     raise ValueError(method)
 
 
