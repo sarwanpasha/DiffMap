@@ -31,6 +31,7 @@ locus in **one forward pass**:
 7. [Full-scale pipeline on public data](#7-full-scale-pipeline-on-public-data)
 8. [Baselines: susieR and RSparsePro](#8-baselines-susier-and-rsparsepro)
 9. [Troubleshooting](#9-troubleshooting)
+10. [Extended training and benchmarks](#10-extended-training-and-benchmarks)
 
 ---
 
@@ -320,11 +321,72 @@ Both are optional; without them the scripts compare the NumPy SuSiE implementati
 
 ---
 
+## 10. Extended training and benchmarks
+
+The scripts in this section train the more general DiffMap models and run the full
+benchmark suite. They sit next to the core files in the same folders and use the same
+checkpoint format, so `predict.py` and `inference.py` work with every model.
+
+**Models**
+
+| model | how to train | what is added |
+|---|---|---|
+| base | `src/train_ext.py` | diverse-reference training with a broader prior (0-5 causal variants, n from 1e4 to 1e6) |
+| ext | `src/train_ext.py` with `--packs` and the `--p-mosaic --p-meta --p-imp --p-flip` options | explicit mismatch mechanisms: finite ancestry-matched panels, imputation noise, allele flips, heterogeneous meta-analysis |
+| var | `src/train_var.py --init EXT_CHECKPOINT` | loci of 200 to 5,000 variants (recommended general-purpose model) |
+| one-shot | `src/train_ext.py --mode oneshot` | same network trained without masking (direct PIP regression) |
+| matched-only | `src/train_ext.py --matched-prob 1.0` | no reference diversity (ablation) |
+
+Models are trained in two chromosome folds (odd and even); every benchmark locus is scored by
+the model that did not see its chromosome.
+
+**Scripts**
+
+| file | purpose |
+|---|---|
+| `src/build_bank.py` | LD-block bank for any 1000 Genomes super-population, with haplotypes and 8-17 reference matrices per block |
+| `src/mechanisms.py` | generative models of LD mismatch (Li-Stephens synthetic populations, imputation noise, allele flips, meta-analysis) |
+| `src/make_packs.py` | synthetic-population LD for every block: 15,000-sample GWAS LD, disjoint panels of 200-10,000, three structured cohorts |
+| `src/precompute_rh.py` | matrix square roots for the large-locus banks used by `train_var.py` |
+| `src/make_benchmarks.py` | benchmark sets: reference panels, finite panels, imputation / flips / meta-analysis at three severities, many causal variants, weak / strong / null signals, other ancestries, other locus sizes |
+| `src/evaluate.py` | runs DiffMap models and baselines (SuSiE, SuSiE with combined reference panels, SuSiE after outlier QC, susieR, RSparsePro, SuSiE-inf, FINEMAP-inf, CARMA) and stores PIPs, credible sets and run times |
+| `src/adapters_inf.py`, `src/adapters_carma.py` | wrappers for SuSiE-inf / FINEMAP-inf and CARMA |
+| `src/analyze.py`, `src/derive.py` | metrics with bootstrap intervals: AUPRC, precision at PIP > 0.9, power at fixed FDR, calibration error, credible-set coverage / power / size, recall at matched yield; combined SuSiE + DiffMap workflows |
+| `real_data/extract_bbj.py` | Biobank Japan in-sample-LD fine-mapping (79 traits) to regions |
+| `real_data/build_loci_multi_ref.py` | real loci with several 1000 Genomes references (EUR, FIN, EAS, AFR, SAS, AMR) |
+| `real_data/prep_panukb_sumstats.py`, `real_data/build_panukb.py` | Pan-UK Biobank ancestry groups: loci on the published in-sample LD blocks, gold standard computed with in-sample LD |
+| `real_data/build_giant.py` | meta-analysis summary statistics (GIANT height) placed on the UK Biobank gold standard |
+| `real_data/annotate_loci.py` | coding / UTR / conserved-element annotations for enrichment |
+| `real_data/analyze_real.py` | real-data metrics, by cohort, reference, trait and mismatch tier |
+
+**Typical run**
+
+```bash
+cd src
+P=$DATA/1000g/integrated_call_samples_v3.20130502.ALL.panel
+python build_bank.py --vcf-dir $DATA/1000g --panel $P --gwas-pop EUR --chroms 1-22 --stride 4 --workers 22 --out-dir $DATA/bank_eur
+python make_packs.py --bank $DATA/bank_eur --out $DATA/packs_eur --workers 64
+python train_ext.py --bank $DATA/bank_eur --packs $DATA/packs_eur --chroms 1,3,5,7,9,11,13,15,17,19,21 --out runs/ext_odd --p-mosaic 0.25 --p-meta 0.1 --p-imp 0.15 --p-flip 0.1
+python train_ext.py --bank $DATA/bank_eur --packs $DATA/packs_eur --chroms 2,4,6,8,10,12,14,16,18,20,22 --out runs/ext_even --p-mosaic 0.25 --p-meta 0.1 --p-imp 0.15 --p-flip 0.1
+python make_benchmarks.py --bank $DATA/bank_eur --packs $DATA/packs_eur --out $DATA/bench --scenarios refs,panel,imp_mid,flip_mid,meta_mid,k_hi,null --n-loci 200
+python evaluate.py --bench $DATA/bench --scenarios refs,panel --methods dm:ext,susie,susie_est,rsparsepro --ckpt ext=runs/ext_odd/final.pt:runs/ext_even/final.pt --rsparsepro-src /path/to/RSparsePro_LD --out results/sim
+python analyze.py --bench $DATA/bench --results results/sim --scenarios refs,panel --out results/summary
+```
+
+Every script documents its
+options with `--help`. CARMA and susieR are called through the command in `DIFFMAP_RSCRIPT`
+(Section 8); SuSiE-inf and FINEMAP-inf are the Python packages of the FinucaneLab
+fine-mapping-inf repository.
+
+---
+
 ## Data sources
 
 All data used by the pipeline are public: the 1000 Genomes Project Phase 3 release, the UK Biobank
-in-sample-LD fine-mapping deposit (Zenodo, doi:10.5281/zenodo.7055906) and the FinnGen R12 public
-release. The demo uses only synthetic data generated locally.
+in-sample-LD fine-mapping deposit (Zenodo, doi:10.5281/zenodo.7055906), the FinnGen R12 public
+release, the Biobank Japan fine-mapping release (NBDC hum0197), the Pan-UK Biobank summary
+statistics and LD matrices (Zenodo, doi:10.5281/zenodo.14614207) and the GIANT consortium height
+meta-analysis. The demo uses only synthetic data generated locally.
 
 ## License
 
